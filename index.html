@@ -169,4 +169,686 @@
       font-size: 12px;
       width: 100%;
     }
-    textarea {
+    textarea { resize: vertical; min-height: 44px; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+    /* 照片與即時水牌預覽 */
+    .photo-preview-box {
+      position: relative;
+      width: 100%;
+      background: #000;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      aspect-ratio: 4/3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .photo-preview-box img { width: 100%; height: 100%; object-fit: contain; }
+    .wb-preview {
+      background: #fff;
+      color: #000;
+      border: 2px solid #000;
+      font-size: 11px;
+      border-collapse: collapse;
+      width: 100%;
+    }
+    .wb-preview td { border: 1px solid #000; padding: 3px 6px; }
+    .wb-preview .wb-label { background: #f1f5f9; font-weight: 700; width: 26%; }
+
+    /* 報告預覽模式 */
+    .report-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #e2e8f0;
+      color: #000;
+      z-index: 100;
+      overflow-y: auto;
+      padding-bottom: 40px;
+    }
+    .report-modal.open { display: block; }
+    .report-topbar {
+      position: sticky;
+      top: 0;
+      background: #0f172a;
+      color: #fff;
+      padding: 10px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+    }
+    .report-page {
+      width: 210mm;
+      min-height: 297mm;
+      margin: 16px auto;
+      background: #fff;
+      padding: 12mm;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      page-break-after: always;
+    }
+    .rpt-header { border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 10px; }
+    .rpt-header h2 { font-size: 18px; text-align: center; margin-bottom: 4px; }
+    .rpt-meta { display: flex; justify-content: space-between; font-size: 11px; }
+    .rpt-keyplan { position: relative; width: 100%; border: 1px solid #000; flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; margin: 10px 0; }
+    .rpt-keyplan-inner { position: relative; width: 100%; }
+    .rpt-keyplan-inner img { width: 100%; display: block; }
+
+    /* 1頁3張三欄式紀錄表 */
+    .rpt-rows { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .rpt-row {
+      display: grid;
+      grid-template-columns: 42% 33% 25%;
+      border: 1.5px solid #000;
+      height: 76mm;
+      overflow: hidden;
+      break-inside: avoid;
+    }
+    .rpt-col-photo { border-right: 1px solid #000; background: #f8fafc; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 3px; }
+    .rpt-col-photo img { width: 100%; height: 100%; object-fit: contain; }
+    .rpt-col-info { border-right: 1px solid #000; padding: 6px 8px; font-size: 11px; line-height: 1.45; display: flex; flex-direction: column; justify-content: space-between; }
+    .rpt-info-item { border-bottom: 1px dashed #cbd5e1; padding-bottom: 2px; margin-bottom: 2px; }
+    .rpt-info-item b { color: #1e293b; }
+    .rpt-col-map { padding: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #fff; }
+    .rpt-mini-title { font-size: 10px; font-weight: 700; margin-bottom: 4px; color: #334155; }
+    .rpt-mini-map { position: relative; width: 100%; border: 1px solid #94a3b8; overflow: hidden; }
+    .rpt-mini-map img { width: 100%; display: block; opacity: 0.85; }
+
+    .rpt-footer { border-top: 1px solid #000; padding-top: 6px; margin-top: 8px; font-size: 11px; display: flex; justify-content: space-between; align-items: center; }
+    .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; color: #fff; font-weight: 700; font-size: 10px; }
+
+    @media print {
+      body { background: #fff; }
+      .app-shell, .report-topbar { display: none !important; }
+      .report-modal { position: static; background: #fff; padding: 0; overflow: visible; display: block !important; }
+      .report-page { margin: 0; box-shadow: none; width: 210mm; height: 296mm; padding: 10mm; page-break-after: always; }
+      .report-page:last-child { page-break-after: auto; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="app-shell">
+  <header>
+    <h1><span>▣</span> 工地照片定位標註</h1>
+    <div class="header-actions">
+      <button onclick="openReport()" class="btn-primary">報告預覽</button>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="toolbar-group">
+      <label class="btn btn-sm" style="cursor:pointer;">
+        上傳平面圖
+        <input type="file" id="uploadPlan" accept="image/*" style="display:none" />
+      </label>
+      <button id="compassBtn" class="btn-sm" onclick="enableCompass()">啟用羅盤</button>
+    </div>
+    <div class="toolbar-group">
+      <span>指北校正: <strong id="northVal">0°</strong></span>
+      <input type="range" id="northOffset" min="0" max="359" value="0" style="width:70px;" />
+    </div>
+  </div>
+
+  <!-- 互動平面圖區 -->
+  <div class="plan-wrapper" id="planWrapper" title="點擊圖面新增拍照點位">
+    <img id="planImg" src="" alt="樓層平面圖" />
+    <div class="markers-layer" id="markersLayer"></div>
+  </div>
+
+  <!-- 編輯面板 -->
+  <div class="panel">
+    <div class="point-tabs" id="pointTabs"></div>
+
+    <div class="card" id="editorCard">
+      <div class="card-title">
+        <span id="currentPointTitle">點位 P01 編輯</span>
+        <div style="display:flex; gap:6px;">
+          <button class="btn-sm" onclick="deleteCurrentPoint()" style="color:#fca5a5;">刪除此點</button>
+        </div>
+      </div>
+
+      <!-- 角度與拍照控制 -->
+      <div class="form-group">
+        <label>拍攝方位角（含磁場干擾微調）<strong id="angleDisplay" style="color:var(--accent);">90° (東)</strong></label>
+        <input type="range" id="angleSlider" min="0" max="359" value="90" />
+      </div>
+
+      <div style="display:flex; gap:8px;">
+        <label class="btn btn-primary" style="flex:1; justify-content:center; padding:8px;">
+          📷 拍照 / 選取現場照片
+          <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none;" />
+        </label>
+        <select id="wbPosition" style="width:115px;">
+          <option value="left">水牌：左下</option>
+          <option value="right">水牌：右下</option>
+          <option value="none">不壓印水牌</option>
+        </select>
+      </div>
+
+      <!-- 合成後照片預覽 -->
+      <div class="photo-preview-box">
+        <img id="compositedPreview" src="" alt="尚未拍照" />
+      </div>
+
+      <!-- 可編輯電子水牌（白板）表單 -->
+      <div class="card-title" style="margin-top:4px;">
+        <span>電子水牌內容（操作者自由輸入）</span>
+        <button class="btn-sm" onclick="saveAsDefaults()">設為全域預設</button>
+      </div>
+
+      <div class="form-grid">
+        <div class="form-group full">
+          <label>工程名稱</label>
+          <input type="text" id="wbProject" />
+        </div>
+        <div class="form-group">
+          <label>分項工程</label>
+          <input type="text" id="wbCategory" />
+        </div>
+        <div class="form-group">
+          <label>部位 / 高程</label>
+          <input type="text" id="wbLocation" />
+        </div>
+        <div class="form-group">
+          <label>拍攝日期</label>
+          <input type="date" id="wbDate" />
+        </div>
+        <div class="form-group">
+          <label>查驗狀態</label>
+          <select id="wbStatus">
+            <option value="pass">合格</option>
+            <option value="fail">待改善</option>
+            <option value="wip">施工中</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>設計標準</label>
+          <input type="text" id="wbDesign" />
+        </div>
+        <div class="form-group">
+          <label>實測結果</label>
+          <input type="text" id="wbActual" />
+        </div>
+        <div class="form-group">
+          <label>查驗人員</label>
+          <input type="text" id="wbInspector" />
+        </div>
+        <div class="form-group full">
+          <label>說明備註</label>
+          <textarea id="wbNote"></textarea>
+        </div>
+      </div>
+
+      <!-- 即時白底黑框水牌預覽 -->
+      <table class="wb-preview" id="wbTablePreview"></table>
+    </div>
+  </div>
+</div>
+
+<!-- A4 報告預覽視窗 -->
+<div class="report-modal" id="reportModal">
+  <div class="report-topbar">
+    <button onclick="closeReport()">← 返回標註</button>
+    <div style="font-size:13px; font-weight:700;">A4 報告預覽（第1頁總覽＋每頁3張附對應平面圖）</div>
+    <button class="btn-primary" onclick="window.print()">列印 / 另存 PDF</button>
+  </div>
+  <div id="reportContainer"></div>
+</div>
+
+<script>
+  // 產生內建示意建築平面圖 (SVG Data URL)
+  function createSamplePlanSVG() {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560" width="800" height="560">
+      <rect width="800" height="560" fill="#ffffff"/>
+      <g stroke="#e2e8f0" stroke-width="1">
+        <line x1="120" y1="40" x2="120" y2="520"/><line x1="320" y1="40" x2="320" y2="520"/>
+        <line x1="520" y1="40" x2="520" y2="520"/><line x1="700" y1="40" x2="700" y2="520"/>
+        <line x1="40" y1="100" x2="760" y2="100"/><line x1="40" y1="280" x2="760" y2="280"/>
+        <line x1="40" y1="460" x2="760" y2="460"/>
+      </g>
+      <g fill="#475569" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle">
+        <text x="120" y="30">A1</text><text x="320" y="30">B2</text><text x="520" y="30">C3</text><text x="700" y="30">D3</text>
+        <text x="25" y="105">1</text><text x="25" y="285">2</text><text x="25" y="465">3</text>
+      </g>
+      <rect x="120" y="100" width="580" height="360" fill="none" stroke="#1e293b" stroke-width="6"/>
+      <line x1="320" y1="100" x2="320" y2="460" stroke="#334155" stroke-width="3"/>
+      <line x1="520" y1="100" x2="520" y2="300" stroke="#334155" stroke-width="3"/>
+      <line x1="320" y1="280" x2="700" y2="280" stroke="#334155" stroke-width="3"/>
+      <g fill="#f8fafc" stroke="#1e293b" stroke-width="2">
+        <rect x="120" y="280" width="120" height="180"/>
+        <line x1="120" y1="310" x2="240" y2="310"/><line x1="120" y1="340" x2="240" y2="340"/>
+        <line x1="120" y1="370" x2="240" y2="370"/><line x1="120" y1="400" x2="240" y2="400"/>
+        <line x1="120" y1="430" x2="240" y2="430"/>
+      </g>
+      <g fill="#1e293b">
+        <rect x="108" y="88" width="24" height="24"/><rect x="308" y="88" width="24" height="24"/>
+        <rect x="508" y="88" width="24" height="24"/><rect x="688" y="88" width="24" height="24"/>
+        <rect x="108" y="268" width="24" height="24"/><rect x="308" y="268" width="24" height="24"/>
+        <rect x="508" y="268" width="24" height="24"/><rect x="688" y="268" width="24" height="24"/>
+        <rect x="108" y="448" width="24" height="24"/><rect x="308" y="448" width="24" height="24"/>
+        <rect x="508" y="448" width="24" height="24"/><rect x="688" y="448" width="24" height="24"/>
+      </g>
+      <g fill="#64748b" font-family="sans-serif" font-size="16" font-weight="bold" text-anchor="middle">
+        <text x="220" y="195">1F 辦公區</text><text x="420" y="195">電梯廳</text>
+        <text x="610" y="195">衛浴管道間</text><text x="510" y="375">開放大廳</text><text x="180" y="500">安全梯</text>
+      </g>
+      <g transform="translate(745, 505)">
+        <circle r="22" fill="#f1f5f9" stroke="#1e293b" stroke-width="2"/>
+        <polygon points="0,-16 6,6 0,2 -6,6" fill="#dc2626"/>
+        <text y="-26" text-anchor="middle" font-size="12" font-weight="bold" fill="#0f172a">N</text>
+      </g>
+    </svg>`;
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  // 產生示意施工現場照片
+  function createSamplePhoto(title, bg) {
+    const c = document.createElement('canvas');
+    c.width = 800; c.height = 600;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, 800, 600);
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 800; i += 60) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 600); ctx.stroke(); }
+    for (let j = 0; j < 600; j += 60) { ctx.beginPath(); ctx.moveTo(0, j); ctx.lineTo(800, j); ctx.stroke(); }
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(title, 400, 260);
+    ctx.font = '20px sans-serif'; ctx.fillStyle = '#cbd5e1';
+    ctx.fillText('（示意施工現場底圖 — 可點擊上方拍照按鈕替換）', 400, 310);
+    return c.toDataURL('image/jpeg', 0.85);
+  }
+
+  // 全域狀態
+  let planDataUrl = createSamplePlanSVG();
+  let northOffset = 0;
+  let defaults = { project: '板橋新建集合住宅工程', inspector: '王小明' };
+  let points = [
+    {
+      id: 'P01', x: 40, y: 50, angle: 90, status: 'pass', wbPos: 'left',
+      project: '板橋新建集合住宅工程', category: '結構鋼筋工程', location: '1F 柱位 B2 (EL.+1.5m)',
+      date: '2026-12-21', design: '主筋#8 搭接60cm', actual: '實測62cm (符合)',
+      inspector: '王小明', note: '箍筋間距均勻，保護層墊塊已確實定位。',
+      rawPhoto: createSamplePhoto('1F B2 柱位鋼筋綁紮查驗', '#334155'),
+      compositedPhoto: ''
+    },
+    {
+      id: 'P02', x: 64, y: 34, angle: 225, status: 'fail', wbPos: 'left',
+      project: '板橋新建集合住宅工程', category: '水電配管工程', location: '1F 衛浴管道間',
+      date: '2026-12-21', design: '管夾固定間距≦150cm', actual: '缺管夾固定',
+      inspector: '王小明', note: '立管偏移且缺少管夾，請於灌漿封版前改善。',
+      rawPhoto: createSamplePhoto('1F 衛浴管道間配管查驗', '#475569'),
+      compositedPhoto: ''
+    },
+    {
+      id: 'P03', x: 52, y: 66, angle: 0, status: 'wip', wbPos: 'left',
+      project: '板橋新建集合住宅工程', category: '模板工程', location: '1F 電梯廳牆面',
+      date: '2026-12-21', design: '垂直度偏差≦3mm', actual: '封模施工中',
+      inspector: '王小明', note: '模板支撐架設進行中，預計明日申請查驗。',
+      rawPhoto: createSamplePhoto('1F 電梯廳模板封模施工中', '#1e293b'),
+      compositedPhoto: ''
+    }
+  ];
+  let selectedId = 'P01';
+
+  const statusMeta = {
+    pass: { label: '合格', color: '#10b981' },
+    fail: { label: '待改善', color: '#ef4444' },
+    wip:  { label: '施工中', color: '#f97316' }
+  };
+
+  function getDirText(deg) {
+    const dirs = ['北', '東北', '東', '東南', '南', '西南', '西', '西北'];
+    return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+  }
+
+  function coneSVG(angle, color, size = 84) {
+    const rad = 32;
+    return `<svg class="pin-cone" style="width:${size}px;height:${size}px;transform:translate(-50%,-50%) rotate(${angle}deg);" viewBox="-50 -50 100 100">
+      <path d="M0,0 L-${rad * 0.55},-${rad * 1.15} A42,42 0 0,1 ${rad * 0.55},-${rad * 1.15} Z" fill="${color}" fill-opacity="0.38" stroke="${color}" stroke-width="1.5"/>
+    </svg>`;
+  }
+
+  // 將電子水牌合成至照片 Canvas
+  function compositePhoto(pt, cb) {
+    if (!pt.rawPhoto) { pt.compositedPhoto = ''; cb(''); return; }
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+
+      if (pt.wbPos !== 'none') {
+        const w = Math.round(c.width * 0.36);
+        const h = Math.round(w * 0.62);
+        const pad = Math.round(c.width * 0.025);
+        const x = pt.wbPos === 'left' ? pad : c.width - w - pad;
+        const y = c.height - h - pad;
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = Math.max(2, Math.round(c.width * 0.004));
+        ctx.strokeRect(x, y, w, h);
+
+        const rows = [
+          ['工程', pt.project],
+          ['分項', pt.category],
+          ['部位', pt.location],
+          ['設計/實測', `${pt.design} / ${pt.actual}`],
+          ['狀態/日期', `${statusMeta[pt.status].label} (${pt.date})`],
+          ['備註', pt.note]
+        ];
+        const rowH = h / rows.length;
+        const fontSize = Math.max(11, Math.round(rowH * 0.44));
+        ctx.font = `bold ${fontSize}px sans-serif`;
+        ctx.textBaseline = 'middle';
+
+        rows.forEach((r, idx) => {
+          const ry = y + idx * rowH;
+          if (idx > 0) {
+            ctx.beginPath(); ctx.moveTo(x, ry); ctx.lineTo(x + w, ry); ctx.stroke();
+          }
+          const colX = x + w * 0.28;
+          ctx.beginPath(); ctx.moveTo(colX, ry); ctx.lineTo(colX, ry + rowH); ctx.stroke();
+          ctx.fillStyle = '#f1f5f9';
+          ctx.fillRect(x + 1, ry + 1, w * 0.28 - 2, rowH - 2);
+          ctx.fillStyle = '#000000';
+          ctx.textAlign = 'center';
+          ctx.fillText(r[0], x + w * 0.14, ry + rowH / 2);
+          ctx.textAlign = 'left';
+          const text = String(r[1] || '').slice(0, 16);
+          ctx.fillText(text, colX + 6, ry + rowH / 2);
+        });
+      }
+      pt.compositedPhoto = c.toDataURL('image/jpeg', 0.88);
+      cb(pt.compositedPhoto);
+    };
+    img.src = pt.rawPhoto;
+  }
+
+  function renderMarkers() {
+    const layer = document.getElementById('markersLayer');
+    layer.innerHTML = points.map(pt => {
+      const color = statusMeta[pt.status].color;
+      const isSel = pt.id === selectedId;
+      return `<div class="pin ${isSel ? 'selected' : ''}" style="left:${pt.x}%; top:${pt.y}%;" onclick="event.stopPropagation(); selectPoint('${pt.id}')">
+        ${coneSVG(pt.angle, color)}
+        <div class="pin-dot" style="background:${color};">${pt.id.replace('P','')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderTabs() {
+    document.getElementById('pointTabs').innerHTML = points.map(pt =>
+      `<div class="point-tab ${pt.id === selectedId ? 'active' : ''}" onclick="selectPoint('${pt.id}')">${pt.id}</div>`
+    ).join('');
+  }
+
+  function getCurrent() { return points.find(p => p.id === selectedId); }
+
+  function renderEditor() {
+    const pt = getCurrent();
+    if (!pt) { document.getElementById('editorCard').style.display = 'none'; return; }
+    document.getElementById('editorCard').style.display = 'flex';
+    document.getElementById('currentPointTitle').textContent = `點位 ${pt.id} 編輯 (${pt.x.toFixed(0)}%, ${pt.y.toFixed(0)}%)`;
+    document.getElementById('angleSlider').value = pt.angle;
+    document.getElementById('angleDisplay').textContent = `${pt.angle}° (${getDirText(pt.angle)})`;
+    document.getElementById('wbPosition').value = pt.wbPos;
+    document.getElementById('wbProject').value = pt.project;
+    document.getElementById('wbCategory').value = pt.category;
+    document.getElementById('wbLocation').value = pt.location;
+    document.getElementById('wbDate').value = pt.date;
+    document.getElementById('wbStatus').value = pt.status;
+    document.getElementById('wbDesign').value = pt.design;
+    document.getElementById('wbActual').value = pt.actual;
+    document.getElementById('wbInspector').value = pt.inspector;
+    document.getElementById('wbNote').value = pt.note;
+
+    document.getElementById('wbTablePreview').innerHTML = `
+      <tr><td class="wb-label">工程名稱</td><td colspan="3">${pt.project}</td></tr>
+      <tr><td class="wb-label">分項工程</td><td>${pt.category}</td><td class="wb-label">日期</td><td>${pt.date}</td></tr>
+      <tr><td class="wb-label">部位/高程</td><td>${pt.location}</td><td class="wb-label">狀態</td><td>${statusMeta[pt.status].label}</td></tr>
+      <tr><td class="wb-label">設計標準</td><td>${pt.design}</td><td class="wb-label">實測結果</td><td>${pt.actual}</td></tr>
+      <tr><td class="wb-label">說明備註</td><td colspan="3">${pt.note}</td></tr>
+    `;
+
+    compositePhoto(pt, (url) => {
+      document.getElementById('compositedPreview').src = url;
+    });
+  }
+
+  function selectPoint(id) {
+    selectedId = id;
+    renderMarkers(); renderTabs(); renderEditor();
+  }
+
+  function deleteCurrentPoint() {
+    if (points.length <= 1) return alert('至少保留一筆點位');
+    points = points.filter(p => p.id !== selectedId);
+    selectedId = points[0].id;
+    renderMarkers(); renderTabs(); renderEditor();
+  }
+
+  function saveAsDefaults() {
+    const pt = getCurrent();
+    if (!pt) return;
+    defaults.project = pt.project;
+    defaults.inspector = pt.inspector;
+    alert('已將「工程名稱」與「查驗人員」設為新增點位的預設值！');
+  }
+
+  // 點擊平面圖新增點位
+  document.getElementById('planWrapper').addEventListener('click', (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    const num = points.length + 1;
+    const id = 'P' + String(num).padStart(2, '0');
+    points.push({
+      id, x, y, angle: 0, status: 'wip', wbPos: 'left',
+      project: defaults.project, category: '未分類', location: `點位 ${id}`,
+      date: new Date().toISOString().slice(0, 10), design: '-', actual: '-',
+      inspector: defaults.inspector, note: '',
+      rawPhoto: createSamplePhoto(`${id} 現場照片預留位`, '#334155'), compositedPhoto: ''
+    });
+    selectPoint(id);
+  });
+
+  // 上傳平面圖
+  document.getElementById('uploadPlan').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      planDataUrl = ev.target.result;
+      document.getElementById('planImg').src = planDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // 拍照 / 上傳照片
+  document.getElementById('photoInput').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    const pt = getCurrent();
+    if (!file || !pt) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      pt.rawPhoto = ev.target.result;
+      renderEditor();
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // 綁定輸入同步更新
+  const fieldMap = {
+    wbPosition: 'wbPos', wbProject: 'project', wbCategory: 'category',
+    wbLocation: 'location', wbDate: 'date', wbStatus: 'status',
+    wbDesign: 'design', wbActual: 'actual', wbInspector: 'inspector', wbNote: 'note'
+  };
+  Object.keys(fieldMap).forEach(elId => {
+    document.getElementById(elId).addEventListener('input', (e) => {
+      const pt = getCurrent();
+      if (!pt) return;
+      pt[fieldMap[elId]] = e.target.value;
+      renderMarkers();
+      renderEditor();
+    });
+  });
+
+  document.getElementById('angleSlider').addEventListener('input', (e) => {
+    const pt = getCurrent();
+    if (!pt) return;
+    pt.angle = Number(e.target.value);
+    document.getElementById('angleDisplay').textContent = `${pt.angle}° (${getDirText(pt.angle)})`;
+    renderMarkers();
+  });
+
+  document.getElementById('northOffset').addEventListener('input', (e) => {
+    northOffset = Number(e.target.value);
+    document.getElementById('northVal').textContent = `${northOffset}°`;
+  });
+
+  // 啟用電子羅盤
+  function enableCompass() {
+    const handler = (ev) => {
+      let heading = ev.webkitCompassHeading ?? (ev.alpha !== null ? 360 - ev.alpha : null);
+      if (heading === null) return;
+      const adj = Math.round(((heading - northOffset) % 360 + 360) % 360);
+      const pt = getCurrent();
+      if (pt) {
+        pt.angle = adj;
+        document.getElementById('angleSlider').value = adj;
+        document.getElementById('angleDisplay').textContent = `${adj}° (${getDirText(adj)})`;
+        renderMarkers();
+      }
+    };
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().then(res => {
+        if (res === 'granted') window.addEventListener('deviceorientation', handler, true);
+      });
+    } else {
+      window.addEventListener('deviceorientationabsolute', handler, true);
+      alert('已嘗試啟用裝置電子羅盤（需於 HTTPS 環境與實機支援）。');
+    }
+  }
+
+  // 生成 A4 報告預覽（第1頁總覽＋每頁3張附對應平面圖）
+  function openReport() {
+    const container = document.getElementById('reportContainer');
+    const passCount = points.filter(p => p.status === 'pass').length;
+    const failCount = points.filter(p => p.status === 'fail').length;
+    const wipCount = points.filter(p => p.status === 'wip').length;
+    const projectTitle = points[0]?.project || defaults.project;
+    const today = new Date().toISOString().slice(0, 10);
+
+    // 第 1 頁：總覽索引平面圖
+    const allPinsHtml = points.map(pt => {
+      const color = statusMeta[pt.status].color;
+      return `<div class="pin" style="left:${pt.x}%; top:${pt.y}%;">
+        ${coneSVG(pt.angle, color, 92)}
+        <div class="pin-dot" style="background:${color}; width:28px; height:28px; font-size:11px;">${pt.id.replace('P','')}</div>
+      </div>`;
+    }).join('');
+
+    let html = `
+      <div class="report-page">
+        <div>
+          <div class="rpt-header">
+            <h2>${projectTitle} — 施工照片總覽索引平面圖</h2>
+            <div class="rpt-meta">
+              <span>製表日期：${today}</span>
+              <span>查驗人員：${defaults.inspector}</span>
+              <span>指北校正角：${northOffset}°</span>
+            </div>
+          </div>
+        </div>
+        <div class="rpt-keyplan">
+          <div class="rpt-keyplan-inner">
+            <img src="${planDataUrl}" />
+            <div class="markers-layer">${allPinsHtml}</div>
+          </div>
+        </div>
+        <div class="rpt-footer">
+          <div>
+            圖例：
+            <span class="badge" style="background:#10b981;">合格 (${passCount})</span>
+            <span class="badge" style="background:#ef4444;">待改善 (${failCount})</span>
+            <span class="badge" style="background:#f97316;">施工中 (${wipCount})</span>
+             總計：${points.length} 處
+          </div>
+          <div>第 1 頁</div>
+        </div>
+      </div>
+    `;
+
+    // 第 2 頁起：每頁固定 3 筆，含右側對應平面圖
+    const chunkSize = 3;
+    for (let i = 0; i < points.length; i += chunkSize) {
+      const chunk = points.slice(i, i + chunkSize);
+      const pageNum = Math.floor(i / chunkSize) + 2;
+      const rowsHtml = chunk.map(pt => {
+        const meta = statusMeta[pt.status];
+        const miniPin = `<div class="pin" style="left:${pt.x}%; top:${pt.y}%;">
+          ${coneSVG(pt.angle, meta.color, 52)}
+          <div class="pin-dot" style="background:${meta.color}; width:18px; height:18px; font-size:8px; border-width:1.5px;">${pt.id.replace('P','')}</div>
+        </div>`;
+
+        return `<div class="rpt-row">
+          <div class="rpt-col-photo"><img src="${pt.compositedPhoto || pt.rawPhoto}" /></div>
+          <div class="rpt-col-info">
+            <div>
+              <div class="rpt-info-item"><b>編號：</b>${pt.id} <span class="badge" style="background:${meta.color};">${meta.label}</span></div>
+              <div class="rpt-info-item"><b>方位角度：</b>${pt.angle}° (朝${getDirText(pt.angle)})</div>
+              <div class="rpt-info-item"><b>拍攝日期：</b>${pt.date}</div>
+              <div class="rpt-info-item"><b>分項工程：</b>${pt.category}</div>
+              <div class="rpt-info-item"><b>部位/高程：</b>${pt.location}</div>
+              <div class="rpt-info-item"><b>設計/實測：</b>${pt.design} / ${pt.actual}</div>
+              <div class="rpt-info-item" style="border:none;"><b>說明備註：</b>${pt.note}</div>
+            </div>
+            <div style="font-size:10px; color:#475569;">查驗人員：${pt.inspector}</div>
+          </div>
+          <div class="rpt-col-map">
+            <div class="rpt-mini-title">對應位置：${pt.id}</div>
+            <div class="rpt-mini-map">
+              <img src="${planDataUrl}" />
+              <div class="markers-layer">${miniPin}</div>
+            </div>
+          </div>
+        </div>`;
+      }).join('');
+
+      html += `
+        <div class="report-page">
+          <div class="rpt-header">
+            <h2>${projectTitle} — 工程施工查驗照片紀錄表</h2>
+            <div class="rpt-meta"><span>製表日期：${today}</span><span>本頁筆數：${chunk.length} 筆</span></div>
+          </div>
+          <div class="rpt-rows">${rowsHtml}</div>
+          <div class="rpt-footer">
+            <div>監造單位簽章：__________________ 承攬廠商簽章：__________________</div>
+            <div>第 ${pageNum} 頁</div>
+          </div>
+        </div>
+      `;
+    }
+
+    container.innerHTML = html;
+    document.getElementById('reportModal').classList.add('open');
+  }
+
+  function closeReport() { document.getElementById('reportModal').classList.remove('open'); }
+
+  // 初始化
+  document.getElementById('planImg').src = planDataUrl;
+  renderMarkers();
+  renderTabs();
+  renderEditor();
+</script>
+</body>
+</html>
