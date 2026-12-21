@@ -629,10 +629,11 @@
   }
 
   function deleteCurrentPoint() {
-    if (points.length <= 1) return alert('至少保留一筆點位');
     points = points.filter(p => p.id !== selectedId);
-    selectedId = points[0].id;
+    selectedId = points.length > 0 ? points[0].id : null;
     renderMarkers(); renderTabs(); renderEditor();
+    
+
   }
 
   function saveAsDefaults() {
@@ -648,7 +649,10 @@
     const rect = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 100;
     const y = ((e.clientY - rect.top) / rect.height) * 100;
-    const num = points.length + 1;
+    let num = 1;
+    while (points.some(p => p.id === 'P' + String(num).padStart(2, '0'))) {
+      num++;
+    }
     const id = 'P' + String(num).padStart(2, '0');
     points.push({
       id, x, y, angle: 0, status: 'wip', wbPos: 'left',
