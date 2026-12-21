@@ -48,7 +48,8 @@
     }
     header h1 { font-size: 15px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 6px; }
     header h1 span { color: var(--accent); }
-    .header-actions { display: flex; gap: 6px; }
+    .header-actions { display: flex; gap: 6px; align-items: center; }
+    .save-status { font-size: 11px; color: #10b981; font-weight: 600; margin-right: 4px; }
 
     button, .btn {
       background: var(--surface-light);
@@ -155,6 +156,15 @@
       cursor: pointer;
     }
     .point-tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+    .empty-hint {
+      text-align: center;
+      padding: 24px 12px;
+      color: var(--text-muted);
+      font-size: 13px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+    }
 
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .form-group { display: flex; flex-direction: column; gap: 4px; }
@@ -277,6 +287,7 @@
   <header>
     <h1><span>▣</span> 工地照片定位標註</h1>
     <div class="header-actions">
+      <span id="saveStatus" class="save-status">已存檔</span>
       <button onclick="openReport()" class="btn-primary">報告預覽</button>
     </div>
   </header>
@@ -288,6 +299,7 @@
         <input type="file" id="uploadPlan" accept="image/*" style="display:none" />
       </label>
       <button id="compassBtn" class="btn-sm" onclick="enableCompass()">啟用羅盤</button>
+      <button class="btn-sm" onclick="resetAllData()" style="color:#fca5a5;">清空重來</button>
     </div>
     <div class="toolbar-group">
       <span>指北校正: <strong id="northVal">0°</strong></span>
@@ -304,6 +316,10 @@
   <!-- 編輯面板 -->
   <div class="panel">
     <div class="point-tabs" id="pointTabs"></div>
+
+    <div class="empty-hint" id="emptyHint" style="display:none;">
+      目前沒有任何點位。<br/>請直接<strong>點擊上方平面圖</strong>新增第一個點位（P01）。
+    </div>
 
     <div class="card" id="editorCard">
       <div class="card-title">
@@ -402,7 +418,71 @@
 </div>
 
 <script>
-  // 產生內建示意建築平面圖 (SVG Data URL)
+  // ====== IndexedDB 本地自動存檔工具 ======
+  const DB_NAME = 'SitePhotoLocatorDB';
+  const DB_VERSION = 1;
+  const STORE_NAME = 'appState';
+  const STATE_KEY = 'currentSession';
+
+  function openDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  let saveTimer = null;
+  function scheduleSave() {
+    const statusEl = document.getElementById('saveStatus');
+    statusEl.textContent = '儲存中...';
+    statusEl.style.color = '#facc15';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      try {
+        const db = await openDB();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        store.put({
+          planDataUrl,
+          northOffset,
+          defaults,
+          points,
+          selectedId
+        }, STATE_KEY);
+        tx.oncomplete = () => {
+          statusEl.textContent = '已自動存檔';
+          statusEl.style.color = '#10b981';
+        };
+      } catch (err) {
+        statusEl.textContent = '存檔失敗';
+        statusEl.style.color = '#ef4444';
+        console.error('IndexedDB save error:', err);
+      }
+    }, 300);
+  }
+
+  async function loadStateFromDB() {
+    try {
+      const db = await openDB();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(STATE_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ====== 產生內建示意圖 ======
   function createSamplePlanSVG() {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560" width="800" height="560">
       <rect width="800" height="560" fill="#ffffff"/>
@@ -447,7 +527,6 @@
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   }
 
-  // 產生示意施工現場照片
   function createSamplePhoto(title, bg) {
     const c = document.createElement('canvas');
     c.width = 800; c.height = 600;
@@ -463,36 +542,40 @@
     return c.toDataURL('image/jpeg', 0.85);
   }
 
+  function getDefaultPoints() {
+    return [
+      {
+        id: 'P01', x: 40, y: 50, angle: 90, status: 'pass', wbPos: 'left',
+        project: '板橋新建集合住宅工程', category: '結構鋼筋工程', location: '1F 柱位 B2 (EL.+1.5m)',
+        date: '2026-12-21', design: '主筋#8 搭接60cm', actual: '實測62cm (符合)',
+        inspector: '王小明', note: '箍筋間距均勻，保護層墊塊已確實定位。',
+        rawPhoto: createSamplePhoto('1F B2 柱位鋼筋綁紮查驗', '#334155'),
+        compositedPhoto: ''
+      },
+      {
+        id: 'P02', x: 64, y: 34, angle: 225, status: 'fail', wbPos: 'left',
+        project: '板橋新建集合住宅工程', category: '水電配管工程', location: '1F 衛浴管道間',
+        date: '2026-12-21', design: '管夾固定間距≦150cm', actual: '缺管夾固定',
+        inspector: '王小明', note: '立管偏移且缺少管夾，請於灌漿封版前改善。',
+        rawPhoto: createSamplePhoto('1F 衛浴管道間配管查驗', '#475569'),
+        compositedPhoto: ''
+      },
+      {
+        id: 'P03', x: 52, y: 66, angle: 0, status: 'wip', wbPos: 'left',
+        project: '板橋新建集合住宅工程', category: '模板工程', location: '1F 電梯廳牆面',
+        date: '2026-12-21', design: '垂直度偏差≦3mm', actual: '封模施工中',
+        inspector: '王小明', note: '模板支撐架設進行中，預計明日申請查驗。',
+        rawPhoto: createSamplePhoto('1F 電梯廳模板封模施工中', '#1e293b'),
+        compositedPhoto: ''
+      }
+    ];
+  }
+
   // 全域狀態
   let planDataUrl = createSamplePlanSVG();
   let northOffset = 0;
   let defaults = { project: '板橋新建集合住宅工程', inspector: '王小明' };
-  let points = [
-    {
-      id: 'P01', x: 40, y: 50, angle: 90, status: 'pass', wbPos: 'left',
-      project: '板橋新建集合住宅工程', category: '結構鋼筋工程', location: '1F 柱位 B2 (EL.+1.5m)',
-      date: '2026-12-21', design: '主筋#8 搭接60cm', actual: '實測62cm (符合)',
-      inspector: '王小明', note: '箍筋間距均勻，保護層墊塊已確實定位。',
-      rawPhoto: createSamplePhoto('1F B2 柱位鋼筋綁紮查驗', '#334155'),
-      compositedPhoto: ''
-    },
-    {
-      id: 'P02', x: 64, y: 34, angle: 225, status: 'fail', wbPos: 'left',
-      project: '板橋新建集合住宅工程', category: '水電配管工程', location: '1F 衛浴管道間',
-      date: '2026-12-21', design: '管夾固定間距≦150cm', actual: '缺管夾固定',
-      inspector: '王小明', note: '立管偏移且缺少管夾，請於灌漿封版前改善。',
-      rawPhoto: createSamplePhoto('1F 衛浴管道間配管查驗', '#475569'),
-      compositedPhoto: ''
-    },
-    {
-      id: 'P03', x: 52, y: 66, angle: 0, status: 'wip', wbPos: 'left',
-      project: '板橋新建集合住宅工程', category: '模板工程', location: '1F 電梯廳牆面',
-      date: '2026-12-21', design: '垂直度偏差≦3mm', actual: '封模施工中',
-      inspector: '王小明', note: '模板支撐架設進行中，預計明日申請查驗。',
-      rawPhoto: createSamplePhoto('1F 電梯廳模板封模施工中', '#1e293b'),
-      compositedPhoto: ''
-    }
-  ];
+  let points = getDefaultPoints();
   let selectedId = 'P01';
 
   const statusMeta = {
@@ -594,7 +677,12 @@
 
   function renderEditor() {
     const pt = getCurrent();
-    if (!pt) { document.getElementById('editorCard').style.display = 'none'; return; }
+    if (!pt) {
+      document.getElementById('editorCard').style.display = 'none';
+      document.getElementById('emptyHint').style.display = 'block';
+      return;
+    }
+    document.getElementById('emptyHint').style.display = 'none';
     document.getElementById('editorCard').style.display = 'flex';
     document.getElementById('currentPointTitle').textContent = `點位 ${pt.id} 編輯 (${pt.x.toFixed(0)}%, ${pt.y.toFixed(0)}%)`;
     document.getElementById('angleSlider').value = pt.angle;
@@ -626,14 +714,27 @@
   function selectPoint(id) {
     selectedId = id;
     renderMarkers(); renderTabs(); renderEditor();
+    scheduleSave();
   }
 
   function deleteCurrentPoint() {
     points = points.filter(p => p.id !== selectedId);
     selectedId = points.length > 0 ? points[0].id : null;
     renderMarkers(); renderTabs(); renderEditor();
-    
+    scheduleSave();
+  }
 
+  function resetAllData() {
+    if (!confirm('確定要清空所有點位與照片，重新開始新案件嗎？')) return;
+    points = [];
+    selectedId = null;
+    planDataUrl = createSamplePlanSVG();
+    northOffset = 0;
+    document.getElementById('planImg').src = planDataUrl;
+    document.getElementById('northOffset').value = 0;
+    document.getElementById('northVal').textContent = '0°';
+    renderMarkers(); renderTabs(); renderEditor();
+    scheduleSave();
   }
 
   function saveAsDefaults() {
@@ -641,10 +742,11 @@
     if (!pt) return;
     defaults.project = pt.project;
     defaults.inspector = pt.inspector;
+    scheduleSave();
     alert('已將「工程名稱」與「查驗人員」設為新增點位的預設值！');
   }
 
-  // 點擊平面圖新增點位
+  // 點擊平面圖新增點位（自動補最小缺號，刪光後會從 P01 開始）
   document.getElementById('planWrapper').addEventListener('click', (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * 100;
@@ -672,6 +774,7 @@
     reader.onload = (ev) => {
       planDataUrl = ev.target.result;
       document.getElementById('planImg').src = planDataUrl;
+      scheduleSave();
     };
     reader.readAsDataURL(file);
   });
@@ -685,6 +788,7 @@
     reader.onload = (ev) => {
       pt.rawPhoto = ev.target.result;
       renderEditor();
+      scheduleSave();
     };
     reader.readAsDataURL(file);
   });
@@ -702,6 +806,7 @@
       pt[fieldMap[elId]] = e.target.value;
       renderMarkers();
       renderEditor();
+      scheduleSave();
     });
   });
 
@@ -711,16 +816,34 @@
     pt.angle = Number(e.target.value);
     document.getElementById('angleDisplay').textContent = `${pt.angle}° (${getDirText(pt.angle)})`;
     renderMarkers();
+    scheduleSave();
   });
 
   document.getElementById('northOffset').addEventListener('input', (e) => {
     northOffset = Number(e.target.value);
     document.getElementById('northVal').textContent = `${northOffset}°`;
+    scheduleSave();
   });
 
-  // 啟用電子羅盤
+  // 啟用 / 關閉電子羅盤（支援切換鎖定）
+  let compassActive = false;
+  let compassHandler = null;
+
   function enableCompass() {
-    const handler = (ev) => {
+    const btn = document.getElementById('compassBtn');
+
+    if (compassActive && compassHandler) {
+      window.removeEventListener('deviceorientationabsolute', compassHandler, true);
+      window.removeEventListener('deviceorientation', compassHandler, true);
+      compassActive = false;
+      compassHandler = null;
+      btn.textContent = '啟用羅盤';
+      btn.classList.remove('btn-primary');
+      scheduleSave();
+      return;
+    }
+
+    compassHandler = (ev) => {
       let heading = ev.webkitCompassHeading ?? (ev.alpha !== null ? 360 - ev.alpha : null);
       if (heading === null) return;
       const adj = Math.round(((heading - northOffset) % 360 + 360) % 360);
@@ -732,18 +855,26 @@
         renderMarkers();
       }
     };
+
+    const startListening = (eventName) => {
+      window.addEventListener(eventName, compassHandler, true);
+      compassActive = true;
+      btn.textContent = '停止羅盤';
+      btn.classList.add('btn-primary');
+    };
+
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
       DeviceOrientationEvent.requestPermission().then(res => {
-        if (res === 'granted') window.addEventListener('deviceorientation', handler, true);
+        if (res === 'granted') startListening('deviceorientation');
       });
     } else {
-      window.addEventListener('deviceorientationabsolute', handler, true);
-      alert('已嘗試啟用裝置電子羅盤（需於 HTTPS 環境與實機支援）。');
+      startListening('deviceorientationabsolute');
     }
   }
 
   // 生成 A4 報告預覽（第1頁總覽＋每頁3張附對應平面圖）
   function openReport() {
+    if (points.length === 0) return alert('目前沒有點位可產生報告，請先點擊平面圖新增點位。');
     const container = document.getElementById('reportContainer');
     const passCount = points.filter(p => p.status === 'pass').length;
     const failCount = points.filter(p => p.status === 'fail').length;
@@ -848,11 +979,24 @@
 
   function closeReport() { document.getElementById('reportModal').classList.remove('open'); }
 
-  // 初始化
-  document.getElementById('planImg').src = planDataUrl;
-  renderMarkers();
-  renderTabs();
-  renderEditor();
+  // ====== 啟動時從 IndexedDB 還原資料 ======
+  (async function init() {
+    const saved = await loadStateFromDB();
+    if (saved) {
+      if (saved.planDataUrl) planDataUrl = saved.planDataUrl;
+      if (typeof saved.northOffset === 'number') northOffset = saved.northOffset;
+      if (saved.defaults) defaults = saved.defaults;
+      if (Array.isArray(saved.points)) points = saved.points;
+      selectedId = saved.selectedId ?? (points[0]?.id || null);
+      document.getElementById('saveStatus').textContent = '已還原存檔';
+    }
+    document.getElementById('planImg').src = planDataUrl;
+    document.getElementById('northOffset').value = northOffset;
+    document.getElementById('northVal').textContent = `${northOffset}°`;
+    renderMarkers();
+    renderTabs();
+    renderEditor();
+  })();
 </script>
 </body>
 </html>
